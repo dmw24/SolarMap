@@ -1,0 +1,1192 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Baseload Solar Atlas</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+      crossorigin=""
+    />
+    <script
+      src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+      integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+      crossorigin=""
+    ></script>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/fflate@0.8.0/umd/index.min.js"></script>
+    <style>
+      body {
+        min-height: 100vh;
+        background: radial-gradient(circle at top, rgba(8, 20, 56, 0.9), #030712 70%);
+        color: #e2e8f0;
+        font-family: "Inter", sans-serif;
+      }
+      #map {
+        height: 72vh;
+      }
+      .leaflet-popup-content-wrapper {
+        background-color: #0f172a;
+        color: #f8fafc;
+        border-radius: 0.75rem;
+        box-shadow: 0 10px 30px rgba(2, 6, 23, 0.4);
+      }
+      .leaflet-popup-tip {
+        background: #0f172a;
+      }
+      .glass-card {
+        background: rgba(15, 23, 42, 0.75);
+        border: 1px solid rgba(148, 163, 184, 0.2);
+        box-shadow: 0 30px 60px rgba(15, 23, 42, 0.35);
+        backdrop-filter: blur(14px);
+      }
+      .stats-card {
+        border: 1px solid rgba(148, 163, 184, 0.2);
+        background: radial-gradient(circle at top, rgba(59, 130, 246, 0.25), rgba(15, 23, 42, 0.85));
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+      }
+      .gradient-text {
+        background: linear-gradient(120deg, #60a5fa, #22d3ee, #c084fc);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
+      select {
+        background: rgba(30, 41, 59, 0.65);
+        border: 1px solid rgba(148, 163, 184, 0.35);
+        color: #f1f5f9;
+      }
+      select:focus {
+        border-color: #38bdf8;
+        outline: none;
+        box-shadow: 0 0 0 2px rgba(14, 165, 233, 0.4);
+      }
+      .map-wrapper {
+        border-radius: 1.5rem;
+        border: 1px solid rgba(148, 163, 184, 0.25);
+        overflow: hidden;
+        box-shadow: 0 30px 80px rgba(2, 6, 23, 0.55);
+        background: #010409;
+      }
+      .legend-overlay {
+        position: absolute;
+        bottom: 22px;
+        right: 26px;
+        background: rgba(15, 23, 42, 0.85);
+        padding: 12px 16px;
+        border-radius: 12px;
+        color: #f1f5f9;
+        font-size: 0.85rem;
+        box-shadow: 0 15px 30px rgba(0, 0, 0, 0.35);
+      }
+      .legend-gradient {
+        height: 10px;
+        border-radius: 999px;
+        margin: 8px 0 4px;
+        background: linear-gradient(
+          to right,
+          #0049ff 0%,
+          #0049ff 5%,
+          #00c853 40%,
+          #ff9800 70%,
+          #d32f2f 100%
+        );
+      }
+    </style>
+  </head>
+  <body class="text-slate-100">
+    <div class="relative max-w-7xl mx-auto py-10 px-4 md:px-8 space-y-8">
+      <div class="absolute inset-0 -z-10 opacity-25 pointer-events-none">
+        <div class="absolute top-0 left-1/3 w-72 h-72 bg-cyan-500 blur-[190px] rounded-full"></div>
+        <div class="absolute bottom-0 right-20 w-72 h-72 bg-purple-600 blur-[200px] rounded-full"></div>
+      </div>
+
+      <header class="space-y-4 text-center">
+        <p class="text-xs tracking-[0.4em] uppercase text-slate-400">Baseload Insight</p>
+        <h1 class="text-4xl md:text-5xl font-semibold text-white">
+          Global Solar + Battery Performance Atlas
+        </h1>
+        <p class="text-slate-300 max-w-3xl mx-auto">
+          Explore how different solar and storage configurations meet a 1&nbsp;GW baseload across the globe.
+          Load custom summaries or use the default analysis to navigate the most performant sites.
+        </p>
+      </header>
+
+      <div class="glass-card rounded-3xl p-4 space-y-4">
+        <div class="flex gap-2">
+          <button id="tab-summary" class="flex-1 py-2 rounded-xl bg-sky-600 text-white text-sm font-semibold">Capacity Explorer</button>
+          <button id="tab-dominance" class="flex-1 py-2 rounded-xl bg-slate-800 text-slate-400 text-sm font-semibold">Sample Week Dominance</button>
+        </div>
+      </div>
+
+      <section id="panel-summary" class="glass-card rounded-3xl p-6 space-y-6">
+        <div class="space-y-4 text-sm text-slate-300">
+          <label class="flex items-center gap-4">
+            <span class="text-xs uppercase tracking-[0.3em] text-slate-400">Upload CSV</span>
+            <input
+              type="file"
+              id="summary-upload"
+              accept=".csv"
+              class="block w-full text-sm text-slate-300 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-gradient-to-r file:from-sky-500 file:to-blue-600 file:text-white hover:file:opacity-90 cursor-pointer"
+            />
+          </label>
+          <p id="status" class="text-xs text-slate-400"></p>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div>
+            <label class="block text-sm text-gray-300 mb-2">Solar Capacity (GW)</label>
+            <input
+              type="range"
+              id="solar-slider"
+              min="0"
+              max="0"
+              value="0"
+              class="w-full bg-gray-700 h-2 rounded-lg appearance-none cursor-pointer"
+            />
+            <p class="text-xs text-slate-300 mt-1">Selected: <span id="solar-value">0</span> GW</p>
+          </div>
+          <div>
+            <label class="block text-sm text-gray-300 mb-2">Battery Capacity (GWh)</label>
+            <input
+              type="range"
+              id="battery-slider"
+              min="0"
+              max="0"
+              value="0"
+              class="w-full bg-gray-700 h-2 rounded-lg appearance-none cursor-pointer"
+            />
+            <p class="text-xs text-slate-300 mt-1">Selected: <span id="battery-value">0</span> GWh</p>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 text-sm text-slate-200">
+          <div>
+            <label class="block text-xs uppercase tracking-[0.3em] text-slate-400 mb-2">Solar Cost ($/kW)</label>
+            <input
+              type="number"
+              id="solar-cost"
+              value="800"
+              min="0"
+              step="10"
+              class="w-full bg-gray-800 border border-slate-600 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500"
+            />
+          </div>
+          <div>
+            <label class="block text-xs uppercase tracking-[0.3em] text-slate-400 mb-2">Battery Cost ($/kWh)</label>
+            <input
+              type="number"
+              id="battery-cost"
+              value="150"
+              min="0"
+              step="5"
+              class="w-full bg-gray-800 border border-slate-600 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500"
+            />
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6 text-sm text-slate-200">
+          <div>
+            <label class="block text-xs uppercase tracking-[0.3em] text-slate-400 mb-2">Solar Lifetime (years)</label>
+            <input
+              type="number"
+              id="solar-life"
+              value="25"
+              min="1"
+              step="1"
+              class="w-full bg-gray-800 border border-slate-600 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500"
+            />
+          </div>
+          <div>
+            <label class="block text-xs uppercase tracking-[0.3em] text-slate-400 mb-2">Battery Lifetime (years)</label>
+            <input
+              type="number"
+              id="battery-life"
+              value="15"
+              min="1"
+              step="1"
+              class="w-full bg-gray-800 border border-slate-600 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500"
+            />
+          </div>
+          <div>
+            <label class="block text-xs uppercase tracking-[0.3em] text-slate-400 mb-2">WACC (%)</label>
+            <input
+              type="number"
+              id="wacc-input"
+              value="6"
+              min="0"
+              step="0.1"
+              class="w-full bg-gray-800 border border-slate-600 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500"
+            />
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-dominance" class="glass-card rounded-3xl p-6 space-y-6 hidden">
+        <div class="space-y-4 text-sm text-slate-300">
+          <label class="flex items-center gap-4">
+            <span class="text-xs uppercase tracking-[0.3em] text-slate-400">Upload Dominance File</span>
+            <input
+              type="file"
+              id="dominance-upload"
+              accept=".json,.json.gz,.gz,.parquet"
+              class="block w-full text-sm text-slate-300 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-gradient-to-r file:from-sky-500 file:to-blue-600 file:text-white hover:file:opacity-90 cursor-pointer"
+            />
+          </label>
+          <p id="dominance-status" class="text-xs text-slate-400"></p>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6 text-sm text-slate-200">
+          <div class="md:col-span-2">
+            <label class="block text-xs uppercase tracking-[0.3em] text-slate-400 mb-2">Solar / Battery Configuration</label>
+            <select id="dominance-config" class="w-full bg-gray-800 border border-slate-600 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500"></select>
+          </div>
+          <div>
+            <label class="block text-xs uppercase tracking-[0.3em] text-slate-400 mb-2">Select Week</label>
+            <select id="dominance-week" class="w-full bg-gray-800 border border-slate-600 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500"></select>
+          </div>
+          <div class="flex items-center">
+            <button id="dominance-play" class="w-full py-2 rounded-xl bg-sky-600 text-white font-semibold">Play Week</button>
+          </div>
+          <div class="flex items-center">
+            <p id="dominance-time" class="text-slate-300 text-sm">No data loaded.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="map-wrapper relative">
+        <div id="map"></div>
+        <div id="legend-summary" class="legend-overlay">
+          <p class="text-xs uppercase tracking-[0.4em] text-slate-400">System CF</p>
+          <div class="legend-gradient"></div>
+          <div class="flex justify-between text-[0.7rem] text-slate-400">
+            <span>5%</span><span>40%</span><span>70%</span><span>100%</span>
+          </div>
+        </div>
+        <div id="legend-dominance" class="legend-overlay hidden">
+          <p class="text-xs uppercase tracking-[0.4em] text-slate-400">Dominant Source</p>
+          <div class="flex gap-3 text-[0.7rem] text-slate-200">
+            <span class="flex items-center gap-1"><span class="inline-block w-3 h-3 rounded-full bg-yellow-400"></span>Solar</span>
+            <span class="flex items-center gap-1"><span class="inline-block w-3 h-3 rounded-full bg-purple-500"></span>Battery</span>
+            <span class="flex items-center gap-1"><span class="inline-block w-3 h-3 rounded-full bg-gray-400"></span>Other</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script>
+    const fileInput = document.getElementById("summary-upload");
+    const statusEl = document.getElementById("status");
+    const solarSlider = document.getElementById("solar-slider");
+    const batterySlider = document.getElementById("battery-slider");
+    const solarValueLabel = document.getElementById("solar-value");
+    const batteryValueLabel = document.getElementById("battery-value");
+    const solarCostInput = document.getElementById("solar-cost");
+    const batteryCostInput = document.getElementById("battery-cost");
+    const solarLifeInput = document.getElementById("solar-life");
+    const batteryLifeInput = document.getElementById("battery-life");
+    const waccInput = document.getElementById("wacc-input");
+    const dominanceUpload = document.getElementById("dominance-upload");
+    const dominanceStatus = document.getElementById("dominance-status");
+    const dominanceConfigSelect = document.getElementById("dominance-config");
+    const dominanceWeekSelect = document.getElementById("dominance-week");
+    dominanceConfigSelect.disabled = true;
+    dominanceWeekSelect.disabled = true;
+    const dominancePlayButton = document.getElementById("dominance-play");
+    const dominanceTimeLabel = document.getElementById("dominance-time");
+    const tabSummary = document.getElementById("tab-summary");
+    const tabDominance = document.getElementById("tab-dominance");
+    const panelSummary = document.getElementById("panel-summary");
+    const panelDominance = document.getElementById("panel-dominance");
+    const legendSummary = document.getElementById("legend-summary");
+    const legendDominance = document.getElementById("legend-dominance");
+
+    let map;
+    let circleLayer;
+    let voronoiLayer;
+    let summaryData = [];
+    let worldGeoJSON = null;
+    let solarValues = [];
+    let batteryValues = [];
+    let dominanceConfigs = [];
+    let dominanceTimer = null;
+    let currentDominanceIndex = 0;
+    let dominanceActiveConfig = null;
+    let dominanceActiveWeek = null;
+
+    initMap().then(() => {
+      setActiveTab("summary");
+      loadDefault();
+      loadDefaultDominance();
+    });
+
+    tabSummary.addEventListener("click", () => setActiveTab("summary"));
+    tabDominance.addEventListener("click", () => setActiveTab("dominance"));
+
+    fileInput.addEventListener("change", (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          summaryData = parseCsv(e.target.result);
+          statusEl.textContent = `Loaded ${summaryData.length} rows from ${file.name}.`;
+          refreshSelectors();
+          updateVisualization();
+        } catch (err) {
+          statusEl.textContent = `Failed to parse file: ${err.message}`;
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    solarSlider.addEventListener("input", () => {
+      const idx = Math.min(parseInt(solarSlider.value, 10) || 0, Math.max(solarValues.length - 1, 0));
+      const value = solarValues.length ? solarValues[idx] : 0;
+      solarValueLabel.textContent = value?.toFixed ? value.toFixed(2) : value;
+      updateVisualization();
+    });
+    batterySlider.addEventListener("input", () => {
+      const idx = Math.min(parseInt(batterySlider.value, 10) || 0, Math.max(batteryValues.length - 1, 0));
+      const value = batteryValues.length ? batteryValues[idx] : 0;
+      batteryValueLabel.textContent = value?.toFixed ? value.toFixed(2) : value;
+      updateVisualization();
+    });
+    solarCostInput.addEventListener("input", updateVisualization);
+    batteryCostInput.addEventListener("input", updateVisualization);
+    solarLifeInput.addEventListener("input", updateVisualization);
+    batteryLifeInput.addEventListener("input", updateVisualization);
+    waccInput.addEventListener("input", updateVisualization);
+    dominanceUpload.addEventListener("change", handleDominanceUpload);
+    dominancePlayButton.addEventListener("click", () => {
+      if (dominanceTimer) {
+        stopDominancePlayback();
+      } else {
+        startDominancePlayback();
+      }
+    });
+    dominanceConfigSelect.addEventListener("change", handleDominanceConfigChange);
+    dominanceWeekSelect.addEventListener("change", handleDominanceWeekChange);
+
+    async function initMap() {
+      map = L.map("map").setView([10, 0], 2);
+      L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+        subdomains: "abcd",
+        maxZoom: 19,
+        attribution:
+          '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+      }).addTo(map);
+      circleLayer = L.layerGroup().addTo(map);
+      voronoiLayer = L.svg();
+      voronoiLayer.addTo(map);
+      map.on("moveend", () => updateVisualization());
+
+      try {
+        const response = await fetch("https://raw.githubusercontent.com/datasets/geo-countries/master/data/countries.geojson");
+        if (response.ok) {
+          worldGeoJSON = await response.json();
+        } else {
+          console.error("Failed to load GeoJSON:", response.statusText);
+        }
+      } catch (err) {
+        console.error("Could not load world GeoJSON data:", err);
+      }
+    }
+
+    async function loadDefault() {
+      try {
+        const response = await fetch("data/battery_simulation_summary.csv", {
+          cache: "no-store",
+        });
+        if (!response.ok) throw new Error("Default summary not found");
+        const text = await response.text();
+        summaryData = parseCsv(text);
+        statusEl.textContent = `Loaded ${summaryData.length} rows from default summary.`;
+        refreshSelectors();
+        updateVisualization();
+      } catch (err) {
+        statusEl.textContent = `${err.message}. Please upload a summary CSV.`;
+      }
+    }
+
+    async function handleDominanceUpload(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      dominanceStatus.textContent = `Loading ${file.name}...`;
+      try {
+        const payload = await loadDominanceFile(file);
+        const configs = normalizeDominancePayload(payload);
+        applyDominanceConfigs(configs);
+        dominanceStatus.textContent = `Loaded ${dominanceConfigs.length} configuration sets from ${file.name}`;
+        if (panelSummary.classList.contains("hidden")) {
+          startDominancePlayback();
+        } else {
+          dominanceTimeLabel.textContent = "Switch to the dominance tab to play the animation.";
+        }
+      } catch (err) {
+        clearDominanceState();
+        dominanceStatus.textContent = `Failed to load: ${err.message}`;
+      }
+    }
+
+    function applyDominanceConfigs(configs) {
+      dominanceConfigs = configs;
+      if (!dominanceConfigs.length) {
+        clearDominanceState();
+        dominanceStatus.textContent = "No dominance data detected in file.";
+        return;
+      }
+      populateDominanceSelectors();
+      dominanceTimeLabel.textContent = "Ready to animate sample weeks.";
+    }
+
+    function clearDominanceState() {
+      stopDominancePlayback();
+      dominanceConfigs = [];
+      dominanceActiveWeek = null;
+      dominanceConfigSelect.innerHTML = "";
+      dominanceWeekSelect.innerHTML = "";
+      dominanceConfigSelect.disabled = true;
+      dominanceWeekSelect.disabled = true;
+      dominanceTimeLabel.textContent = "No data loaded.";
+    }
+
+    async function loadDominanceFile(file) {
+      const buffer = await file.arrayBuffer();
+      const name = file.name.toLowerCase();
+      if (name.endsWith(".parquet")) {
+        return await loadParquetRows(buffer);
+      }
+      const text = decodeTextBuffer(buffer, name.endsWith(".gz"));
+      return JSON.parse(text);
+    }
+
+    function decodeTextBuffer(buffer, isGzip) {
+      if (isGzip) {
+        if (typeof fflate === "undefined") {
+          throw new Error("fflate not available to decompress gzip payload.");
+        }
+        const decompressed = fflate.decompressSync(new Uint8Array(buffer));
+        return new TextDecoder().decode(decompressed);
+      }
+      return new TextDecoder().decode(buffer);
+    }
+
+    let parquetModulePromise = null;
+    async function loadParquetRows(buffer) {
+      if (!parquetModulePromise) {
+        parquetModulePromise = (async () => {
+          try {
+            const mod = await import("https://cdn.jsdelivr.net/npm/parquet-wasm@0.5.5/+esm");
+            await mod.default();
+            return mod;
+          } catch (err) {
+            parquetModulePromise = null;
+            throw new Error("Could not load parquet parser. Please upload the JSON (.json/.json.gz) output instead.");
+          }
+        })();
+      }
+      const mod = await parquetModulePromise;
+      const reader = mod.ParquetReader.fromUint8Array(new Uint8Array(buffer));
+      const table = reader.read();
+      const rows = table.toArray();
+      table.free();
+      reader.free();
+      return rows;
+    }
+
+    function normalizeDominancePayload(payload) {
+      if (!payload) throw new Error("Empty file.");
+      if (Array.isArray(payload.configs)) {
+        return payload.configs.map(normalizeConfigEntry).filter(Boolean);
+      }
+      if (Array.isArray(payload)) {
+        return buildConfigsFromRows(payload);
+      }
+      throw new Error("Unsupported dominance file format.");
+    }
+
+    function normalizeConfigEntry(entry) {
+      const solar = Number(entry.solar_capacity_gw);
+      const battery = Number(entry.battery_capacity_gwh);
+      if (!Number.isFinite(solar) || !Number.isFinite(battery)) {
+        return null;
+      }
+      const weeks = Array.isArray(entry.weeks) ? entry.weeks : [];
+      const normalizedWeeks = weeks
+        .map((week) => {
+          const timestamps = Array.isArray(week.timestamps)
+            ? week.timestamps.map((t) => String(t))
+            : [];
+          const locations = Array.isArray(week.locations)
+            ? week.locations
+                .map((loc) => {
+                  const dominance = String(loc.dominance || "");
+                  return {
+                    location_id: Number(loc.location_id),
+                    latitude: Number(loc.latitude),
+                    longitude: Number(loc.longitude),
+                    dominance,
+                  };
+                })
+                .filter(
+                  (loc) =>
+                    Number.isFinite(loc.location_id) &&
+                    Number.isFinite(loc.latitude) &&
+                    Number.isFinite(loc.longitude)
+                )
+            : [];
+          const paddedLocations = locations.map((loc) => ({
+            ...loc,
+            dominance: padDominanceString(loc.dominance, timestamps.length),
+          }));
+          return {
+            week_start: week.week_start || weekStartIso(timestamps[0] || ""),
+            season: week.season || "",
+            timestamps,
+            locations: paddedLocations,
+          };
+        })
+        .filter((week) => week.timestamps.length && week.locations.length);
+      return {
+        solar_capacity_gw: solar,
+        battery_capacity_gwh: battery,
+        weeks: normalizedWeeks,
+      };
+    }
+
+    function buildConfigsFromRows(rows) {
+      const combos = new Map();
+      rows.forEach((row) => {
+        const normalized = normalizeDominanceRow(row);
+        if (!normalized) return;
+        const comboKey = `${normalized.solar_capacity_gw}|${normalized.battery_capacity_gwh}`;
+        if (!combos.has(comboKey)) {
+          combos.set(comboKey, createComboAggregate(normalized));
+        }
+        addRowToAggregate(combos.get(comboKey), normalized);
+      });
+      return Array.from(combos.values()).map(finalizeComboAggregate);
+    }
+
+    function createComboAggregate(row) {
+      return {
+        solar_capacity_gw: row.solar_capacity_gw,
+        battery_capacity_gwh: row.battery_capacity_gwh,
+        weeks: new Map(),
+      };
+    }
+
+    function addRowToAggregate(combo, row) {
+      const weekId = weekStartIso(row.timestamp_utc);
+      if (!combo.weeks.has(weekId)) {
+        combo.weeks.set(weekId, {
+          week_start: weekId,
+          season: row.season || "",
+          timestamps: [],
+          timestampIndex: new Map(),
+          locations: new Map(),
+        });
+      }
+      const week = combo.weeks.get(weekId);
+      if (row.season && !week.season) {
+        week.season = row.season;
+      }
+      const idx = ensureWeekTimestamp(week, row.timestamp_utc);
+      if (!week.locations.has(row.location_id)) {
+        week.locations.set(row.location_id, {
+          location_id: row.location_id,
+          latitude: row.latitude,
+          longitude: row.longitude,
+          values: [],
+        });
+      }
+      const location = week.locations.get(row.location_id);
+      padValues(location.values, week.timestamps.length);
+      location.values[idx] = encodeDominanceChar(row.dominant_source);
+    }
+
+    function ensureWeekTimestamp(week, timestamp) {
+      let idx = week.timestampIndex.get(timestamp);
+      if (idx === undefined) {
+        idx = week.timestamps.length;
+        week.timestamps.push(timestamp);
+        week.timestampIndex.set(timestamp, idx);
+        week.locations.forEach((loc) => padValues(loc.values, week.timestamps.length));
+      }
+      return idx;
+    }
+
+    function padDominanceString(str, length) {
+      if (str.length >= length) {
+        return str.slice(0, length);
+      }
+      return str + "o".repeat(length - str.length);
+    }
+
+    function padValues(arr, targetLength) {
+      while (arr.length < targetLength) {
+        arr.push("o");
+      }
+    }
+
+    function encodeDominanceChar(source) {
+      switch (source) {
+        case "solar":
+        case "s":
+          return "s";
+        case "battery":
+        case "b":
+          return "b";
+        default:
+          return "o";
+      }
+    }
+
+    function finalizeComboAggregate(combo) {
+      const weeks = Array.from(combo.weeks.values())
+        .sort((a, b) => a.week_start.localeCompare(b.week_start))
+        .map((week) => {
+          const timestamps = week.timestamps;
+          const locations = Array.from(week.locations.values()).map((loc) => {
+            padValues(loc.values, timestamps.length);
+            return {
+              location_id: loc.location_id,
+              latitude: loc.latitude,
+              longitude: loc.longitude,
+              dominance: loc.values.join(""),
+            };
+          });
+          return {
+            week_start: week.week_start,
+            season: week.season || "",
+            timestamps,
+            locations,
+          };
+        })
+        .filter((week) => week.timestamps.length && week.locations.length);
+      return {
+        solar_capacity_gw: combo.solar_capacity_gw,
+        battery_capacity_gwh: combo.battery_capacity_gwh,
+        weeks,
+      };
+    }
+
+    function normalizeDominanceRow(row) {
+      const location_id = Number(row.location_id);
+      const latitude = Number(row.latitude);
+      const longitude = Number(row.longitude);
+      const solar = Number(row.solar_capacity_gw);
+      const battery = Number(row.battery_capacity_gwh);
+      const timestamp = String(row.timestamp_utc || "");
+      if (
+        !Number.isFinite(location_id) ||
+        !Number.isFinite(latitude) ||
+        !Number.isFinite(longitude) ||
+        !Number.isFinite(solar) ||
+        !Number.isFinite(battery) ||
+        !timestamp
+      ) {
+        return null;
+      }
+      return {
+        location_id,
+        latitude,
+        longitude,
+        solar_capacity_gw: solar,
+        battery_capacity_gwh: battery,
+        timestamp_utc: timestamp,
+        season: row.season ? String(row.season) : "",
+        dominant_source: String(row.dominant_source || "").toLowerCase(),
+      };
+    }
+
+    function weekStartIso(timestamp) {
+      const date = new Date(timestamp);
+      if (Number.isNaN(date.getTime())) {
+        return (timestamp || "").split("T")[0] || "";
+      }
+      const day = date.getUTCDay();
+      const diff = (day + 6) % 7; // convert Sunday=0 to offset from Monday
+      const monday = new Date(date);
+      monday.setUTCDate(date.getUTCDate() - diff);
+      return monday.toISOString().split("T")[0];
+    }
+
+    function parseCsv(text) {
+      const lines = text.trim().split(/\r?\n/);
+      if (lines.length <= 1) return [];
+      const headers = lines[0].split(",").map((h) => h.trim());
+      const data = [];
+      for (let i = 1; i < lines.length; i++) {
+        const values = lines[i].split(",");
+        if (values.length !== headers.length) continue;
+        const record = {};
+        headers.forEach((key, idx) => {
+          const raw = values[idx]?.trim() ?? "";
+          const numeric = Number(raw);
+          record[key] = Number.isNaN(numeric) ? raw : numeric;
+        });
+        data.push(record);
+      }
+      return data;
+    }
+
+    function refreshSelectors() {
+      solarValues = Array.from(
+        new Set(summaryData.map((d) => Number(d.solar_capacity_gw)))
+      )
+        .filter((val) => Number.isFinite(val))
+        .sort((a, b) => a - b);
+      batteryValues = Array.from(
+        new Set(summaryData.map((d) => Number(d.battery_capacity_gwh)))
+      )
+        .filter((val) => Number.isFinite(val))
+        .sort((a, b) => a - b);
+
+      if (solarValues.length) {
+        solarSlider.min = 0;
+        solarSlider.max = solarValues.length - 1;
+        solarSlider.value = 0;
+        solarValueLabel.textContent = solarValues[0].toFixed(2);
+        solarSlider.disabled = false;
+      } else {
+        solarSlider.disabled = true;
+        solarValueLabel.textContent = "N/A";
+      }
+
+      if (batteryValues.length) {
+        batterySlider.min = 0;
+        batterySlider.max = batteryValues.length - 1;
+        batterySlider.value = 0;
+        batteryValueLabel.textContent = batteryValues[0].toFixed(2);
+        batterySlider.disabled = false;
+      } else {
+        batterySlider.disabled = true;
+        batteryValueLabel.textContent = "N/A";
+      }
+    }
+
+    function setActiveTab(mode) {
+      if (mode === "summary") {
+        tabSummary.classList.add("bg-sky-600", "text-white");
+        tabSummary.classList.remove("bg-slate-800", "text-slate-400");
+        tabDominance.classList.add("bg-slate-800", "text-slate-400");
+        tabDominance.classList.remove("bg-sky-600", "text-white");
+        panelSummary.classList.remove("hidden");
+        panelDominance.classList.add("hidden");
+        legendSummary.classList.remove("hidden");
+        legendDominance.classList.add("hidden");
+        stopDominancePlayback();
+        updateVisualization();
+      } else {
+        tabDominance.classList.add("bg-sky-600", "text-white");
+        tabDominance.classList.remove("bg-slate-800", "text-slate-400");
+        tabSummary.classList.add("bg-slate-800", "text-slate-400");
+        tabSummary.classList.remove("bg-sky-600", "text-white");
+        panelDominance.classList.remove("hidden");
+        panelSummary.classList.add("hidden");
+        legendDominance.classList.remove("hidden");
+        legendSummary.classList.add("hidden");
+        stopDominancePlayback();
+        updateDominanceWeekOptions();
+        dominanceTimeLabel.textContent =
+          dominanceConfigs.length === 0
+            ? "Upload a dominance file to begin."
+            : "Select a configuration/week and press Play.";
+      }
+    }
+
+    function updateVisualization() {
+      circleLayer.clearLayers();
+      d3.select(voronoiLayer._container).selectAll("*").remove();
+      if (panelSummary.classList.contains("hidden")) {
+        renderDominanceMap();
+        return;
+      }
+      renderCapacityMap();
+    }
+
+    function renderCapacityMap() {
+      circleLayer.clearLayers();
+      d3.select(voronoiLayer._container).selectAll("*").remove();
+      if (summaryData.length === 0) {
+        return;
+      }
+      const solarFilter = solarValues.length
+        ? solarValues[Math.min(parseInt(solarSlider.value, 10) || 0, solarValues.length - 1)]
+        : null;
+      const batteryFilter = batteryValues.length
+        ? batteryValues[Math.min(parseInt(batterySlider.value, 10) || 0, batteryValues.length - 1)]
+        : null;
+
+      const filtered = summaryData.filter((row) => {
+        const solarMatch =
+          solarFilter === null || row.solar_capacity_gw === solarFilter;
+        const batteryMatch =
+          batteryFilter === null || row.battery_capacity_gwh === batteryFilter;
+        return solarMatch && batteryMatch;
+      });
+
+      const mapPoints = [];
+      const assocRows = [];
+      const sharedPopup = L.popup({ closeButton: false, autoPan: false });
+      filtered.forEach((row) => {
+        const lat = Number(row.latitude);
+        const lon = Number(row.longitude);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+        const point = map.latLngToLayerPoint([lat, lon]);
+        mapPoints.push([point.x, point.y]);
+        assocRows.push(row);
+
+        const color = colorForCf(row.served_capacity_factor);
+        const visualMarker = L.circleMarker([lat, lon], {
+          radius: 0.8,
+          color,
+          fillColor: color,
+          fillOpacity: 0.9,
+          weight: 0,
+          interactive: false,
+        }).addTo(circleLayer);
+
+        const hitMarker = L.circleMarker([lat, lon], {
+          radius: 4.5,
+          weight: 0,
+          opacity: 0,
+          fillOpacity: 0,
+        }).addTo(circleLayer);
+
+        hitMarker.on("mouseover", () => {
+          const solarCost = Math.max(Number(solarCostInput.value) || 0, 0);
+          const batteryCost = Math.max(Number(batteryCostInput.value) || 0, 0);
+          const solarLife = Math.max(Number(solarLifeInput.value) || 1, 1);
+          const batteryLife = Math.max(Number(batteryLifeInput.value) || 1, 1);
+          const wacc = Math.max(Number(waccInput.value) || 0, 0) / 100;
+
+          const solarCapex = solarCost * row.solar_capacity_gw * 1_000_000; // $/kW * kW
+          const batteryCapex = batteryCost * row.battery_capacity_gwh * 1_000_000; // $/kWh * kWh
+          const crfSolar = capitalRecoveryFactor(wacc, solarLife);
+          const crfBattery = capitalRecoveryFactor(wacc, batteryLife);
+          const annualizedCost = solarCapex * crfSolar + batteryCapex * crfBattery;
+
+          const servedCf = row.served_capacity_factor || 0;
+          const servedGwh = servedCf * 8760;
+          const servedMwh = servedGwh * 1000;
+          const lcoe =
+            servedMwh > 0 ? (annualizedCost / servedMwh).toFixed(2) : "N/A";
+          const content = `
+            <div class="space-y-1 text-slate-100 text-xs">
+              <p><span class="font-semibold">Location:</span> ${lat.toFixed(2)}, ${lon.toFixed(2)}</p>
+              <p><span class="font-semibold">Solar:</span> ${row.solar_capacity_gw} GW</p>
+              <p><span class="font-semibold">Battery:</span> ${row.battery_capacity_gwh} GWh</p>
+              <p><span class="font-semibold">Served CF:</span> ${(servedCf * 100).toFixed(2)}%</p>
+              <p><span class="font-semibold">LCOE:</span> ${lcoe === "N/A" ? "N/A" : `$${lcoe}/MWh`}</p>
+            </div>`;
+          sharedPopup.setLatLng([lat, lon]).setContent(content).openOn(map);
+        });
+        hitMarker.on("mouseout", () => {
+          map.closePopup(sharedPopup);
+        });
+      });
+
+      if (mapPoints.length > 0) {
+        renderVoronoi(mapPoints, assocRows.map((row) => colorForCf(row.served_capacity_factor)));
+      }
+    }
+
+    function capitalRecoveryFactor(rate, years) {
+      if (years <= 0) return 1;
+      if (rate <= 0) return 1 / years;
+      const pow = Math.pow(1 + rate, years);
+      return (rate * pow) / (pow - 1);
+    }
+
+    function renderDominanceMap() {
+      if (!dominanceConfigs.length) {
+        dominanceTimeLabel.textContent = "Upload a dominance file to begin.";
+        return;
+      }
+      startDominancePlayback();
+    }
+
+    function populateDominanceSelectors() {
+      const options = dominanceConfigs.map((cfg, idx) => {
+        const solar = Number(cfg.solar_capacity_gw).toFixed(2);
+        const battery = Number(cfg.battery_capacity_gwh).toFixed(2);
+        return `<option value="${idx}">Solar ${solar} GW / Battery ${battery} GWh</option>`;
+      });
+      dominanceConfigSelect.innerHTML = options.join("");
+      dominanceConfigSelect.disabled = options.length === 0;
+      dominanceConfigSelect.value = options.length ? "0" : "";
+      updateDominanceWeekOptions(true);
+      if (options.length) {
+        dominanceTimeLabel.textContent = "Select a week and press Play.";
+      }
+    }
+
+    function updateDominanceWeekOptions(resetSelection = false) {
+      const config = getSelectedConfig();
+      if (!config || !config.weeks || !config.weeks.length) {
+        dominanceWeekSelect.innerHTML = "";
+        dominanceWeekSelect.disabled = true;
+        dominanceTimeLabel.textContent =
+          dominanceConfigs.length === 0
+            ? "Upload a dominance file to begin."
+            : "No sample weeks for this configuration.";
+        return;
+      }
+      const previousValue = dominanceWeekSelect.value;
+      const weekOptions = config.weeks
+        .map((week) => week.week_start || "")
+        .filter(Boolean);
+      dominanceWeekSelect.innerHTML = weekOptions
+        .map((week) => `<option value="${week}">${week}</option>`)
+        .join("");
+      dominanceWeekSelect.disabled = weekOptions.length === 0;
+      if (!weekOptions.length) {
+        dominanceWeekSelect.value = "";
+        return;
+      }
+      let nextValue = previousValue;
+      if (resetSelection || !weekOptions.includes(nextValue)) {
+        nextValue = weekOptions[0];
+      }
+      dominanceWeekSelect.value = nextValue;
+      if (resetSelection) {
+        dominanceTimeLabel.textContent = "Week selected. Press Play to animate.";
+      }
+    }
+
+    function handleDominanceConfigChange() {
+      currentDominanceIndex = 0;
+      dominanceActiveConfig = getSelectedConfig();
+      dominanceActiveWeek = null;
+      updateDominanceWeekOptions(true);
+      if (panelSummary.classList.contains("hidden")) {
+        dominanceTimeLabel.textContent = "Configuration updated. Select a week and press Play.";
+      }
+    }
+
+    function handleDominanceWeekChange() {
+      currentDominanceIndex = 0;
+      dominanceActiveWeek = getSelectedWeek();
+      if (panelSummary.classList.contains("hidden")) {
+        dominanceTimeLabel.textContent = "Week selected. Press Play to animate.";
+      }
+    }
+
+    function getSelectedConfig() {
+      const idx = Number(dominanceConfigSelect.value);
+      if (!Number.isFinite(idx) || !dominanceConfigs[idx]) return null;
+      return dominanceConfigs[idx];
+    }
+
+    function getSelectedWeek() {
+      const config = getSelectedConfig();
+      if (!config) return null;
+      const weekId = dominanceWeekSelect.value;
+      if (!weekId) return null;
+      return (
+        config.weeks.find((week) => week.week_start === weekId) || config.weeks[0]
+      );
+    }
+
+    function startDominancePlayback() {
+      stopDominancePlayback();
+      if (!dominanceConfigs.length) {
+        dominanceTimeLabel.textContent = "Upload a dominance file to begin.";
+        return;
+      }
+      dominanceActiveConfig = getSelectedConfig();
+      if (!dominanceActiveConfig) {
+        dominanceTimeLabel.textContent = "Select a configuration to begin.";
+        return;
+      }
+      dominanceActiveWeek = getSelectedWeek();
+      if (!dominanceActiveWeek || !dominanceActiveWeek.timestamps.length) {
+        dominanceTimeLabel.textContent = "No data for this configuration/week.";
+        return;
+      }
+      if (!dominanceActiveWeek.locations.length) {
+        dominanceTimeLabel.textContent = "No locations in this configuration.";
+        return;
+      }
+      dominancePlayButton.textContent = "Pause";
+      currentDominanceIndex = 0;
+      advanceDominanceFrame();
+      dominanceTimer = setInterval(advanceDominanceFrame, 1000);
+    }
+
+    function stopDominancePlayback() {
+      if (dominanceTimer) {
+        clearInterval(dominanceTimer);
+        dominanceTimer = null;
+      }
+      dominancePlayButton.textContent = "Play Week";
+    }
+
+    function advanceDominanceFrame() {
+      if (!dominanceActiveWeek || !dominanceActiveWeek.timestamps.length) return;
+      const frameIndex =
+        currentDominanceIndex % dominanceActiveWeek.timestamps.length;
+      renderDominanceFrameFromWeek(dominanceActiveWeek, frameIndex);
+      currentDominanceIndex =
+        (currentDominanceIndex + 1) % dominanceActiveWeek.timestamps.length;
+    }
+
+    function renderDominanceFrameFromWeek(week, frameIndex) {
+      const timestamp = week.timestamps[frameIndex];
+      circleLayer.clearLayers();
+      d3.select(voronoiLayer._container).selectAll("*").remove();
+      const mapPoints = [];
+      const colors = [];
+      week.locations.forEach((loc) => {
+        const lat = Number(loc.latitude);
+        const lon = Number(loc.longitude);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+        const point = map.latLngToLayerPoint([lat, lon]);
+        mapPoints.push([point.x, point.y]);
+        const code = loc.dominance?.[frameIndex] || "o";
+        const color = dominanceColorFromCode(code);
+        colors.push(color);
+        L.circleMarker([lat, lon], {
+          radius: 0.7,
+          color,
+          fillColor: color,
+          fillOpacity: 0.9,
+          weight: 0,
+        }).addTo(circleLayer);
+      });
+      if (mapPoints.length) {
+        renderVoronoi(mapPoints, colors);
+      }
+      const solarVal = dominanceActiveConfig
+        ? Number(dominanceActiveConfig.solar_capacity_gw || 0).toFixed(2)
+        : "0.00";
+      const batteryVal = dominanceActiveConfig
+        ? Number(dominanceActiveConfig.battery_capacity_gwh || 0).toFixed(2)
+        : "0.00";
+      dominanceTimeLabel.textContent = `${new Date(
+        timestamp
+      ).toUTCString()} · Solar ${solarVal} GW / Battery ${batteryVal} GWh`;
+    }
+
+    function renderVoronoi(mapPoints, colors) {
+      if (!mapPoints.length) return;
+      const svg = d3.select(voronoiLayer._container);
+      if (worldGeoJSON) {
+        const transform = d3.geoTransform({
+          point: function (x, y) {
+            const point = map.latLngToLayerPoint(new L.LatLng(y, x));
+            this.stream.point(point.x, point.y);
+          },
+        });
+        const path = d3.geoPath().projection(transform);
+        const defs = svg.append("defs");
+        defs
+          .append("clipPath")
+          .attr("id", "clip-land")
+          .append("path")
+          .datum(worldGeoJSON)
+          .attr("d", path);
+      }
+
+      if (mapPoints.length === 1) {
+        svg
+          .append("g")
+          .attr("clip-path", worldGeoJSON ? "url(#clip-land)" : null)
+          .append("circle")
+          .attr("cx", mapPoints[0][0])
+          .attr("cy", mapPoints[0][1])
+          .attr("r", 12)
+          .attr("fill", colors[0])
+          .attr("fill-opacity", 0.6);
+        return;
+      }
+
+      const delaunay = d3.Delaunay.from(mapPoints);
+      const size = map.getSize();
+      const buffer = Math.max(size.x, size.y);
+      const bounds = [-buffer, -buffer, size.x + buffer, size.y + buffer];
+      const voronoi = delaunay.voronoi(bounds);
+
+      svg
+        .append("g")
+        .attr("clip-path", worldGeoJSON ? "url(#clip-land)" : null)
+        .selectAll("path")
+        .data(mapPoints)
+        .enter()
+        .append("path")
+        .attr("d", (_, i) => voronoi.renderCell(i))
+        .attr("fill", (_, i) => colors[i])
+        .attr("fill-opacity", 0.6)
+        .attr("stroke", "rgba(255,255,255,0.08)")
+        .attr("stroke-width", 0.5);
+    }
+
+    function dominanceColorFromCode(code) {
+      switch (code) {
+        case "s":
+          return dominanceColor("solar");
+        case "b":
+          return dominanceColor("battery");
+        case "o":
+          return dominanceColor("other");
+        default:
+          return dominanceColor(code);
+      }
+    }
+
+    function dominanceColor(source) {
+      switch (source) {
+        case "solar":
+          return "#facc15";
+        case "battery":
+          return "#a855f7";
+        default:
+          return "#9ca3af";
+      }
+    }
+
+    function colorForCf(cf) {
+      const stops = [
+        { value: 0.05, color: [0, 73, 255] },
+        { value: 0.4, color: [0, 200, 83] },
+        { value: 0.7, color: [255, 152, 0] },
+        { value: 1.0, color: [211, 47, 47] },
+      ];
+      if (cf <= stops[0].value) return rgb(stops[0].color);
+      if (cf >= stops.at(-1).value) return rgb(stops.at(-1).color);
+      let idx = 1;
+      while (idx < stops.length && cf > stops[idx].value) idx++;
+      const lower = stops[idx - 1];
+      const upper = stops[idx];
+      const scale = (cf - lower.value) / (upper.value - lower.value);
+      const color = [
+        Math.round(lower.color[0] + scale * (upper.color[0] - lower.color[0])),
+        Math.round(lower.color[1] + scale * (upper.color[1] - lower.color[1])),
+        Math.round(lower.color[2] + scale * (upper.color[2] - lower.color[2])),
+      ];
+      return rgb(color);
+    }
+
+    function rgb(arr) {
+      return `rgb(${arr[0]}, ${arr[1]}, ${arr[2]})`;
+    }
+  </script>
+</body>
+</html>
+    async function loadDefaultDominance() {
+      try {
+        const response = await fetch("data/sample_week_dominance_realigned.json.gz", {
+          cache: "no-store",
+        });
+        if (!response.ok) return;
+        const buffer = await response.arrayBuffer();
+        const text = decodeTextBuffer(buffer, true);
+        const payload = JSON.parse(text);
+        const configs = normalizeDominancePayload(payload);
+        applyDominanceConfigs(configs);
+        dominanceStatus.textContent = `Loaded ${dominanceConfigs.length} configurations from default dominance file.`;
+      } catch (err) {
+        console.warn("Default dominance file not loaded:", err);
+      }
+    }
